@@ -16,10 +16,30 @@ import Layout from '../layouts/Layout.astro';
 
     <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
       <div class="overflow-hidden rounded-2xl border border-slate-700 bg-slate-800/70 shadow-2xl">
-        <div id="messages" class="h-[430px] space-y-4 overflow-y-auto p-5" aria-live="polite">
+        <div id="messages" class="h-[380px] space-y-4 overflow-y-auto p-5" aria-live="polite">
           <div class="max-w-[85%] rounded-2xl rounded-tl-sm bg-slate-700 px-4 py-3 text-slate-200">
-            I am ready. Ask me to open a browser, terminal, file manager, or check system status.
+            Ready. Ask me to open a browser, terminal, or files, or check system status.
           </div>
+        </div>
+        <div class="space-y-3 border-t border-slate-700 p-4">
+          <div class="flex flex-wrap items-center gap-3">
+            <label for="voice-language" class="text-sm text-slate-300">Voice language</label>
+            <select id="voice-language" class="rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-white">
+              <option value="mr-IN" selected>मराठी</option>
+              <option value="en-IN">English (India)</option>
+            </select>
+            <button
+              id="voice-button"
+              type="button"
+              aria-pressed="false"
+              class="rounded-xl border border-red-500/60 px-4 py-2 text-sm font-semibold text-red-300 transition hover:bg-red-500/10"
+            >
+              Start voice command
+            </button>
+          </div>
+          <p id="voice-status" class="text-xs text-slate-400" aria-live="polite">
+            Mic starts only after you click. Review the recognized text and press Send to confirm; your browser may use an online speech service.
+          </p>
         </div>
         <form id="command-form" class="flex gap-3 border-t border-slate-700 p-4">
           <input
@@ -59,6 +79,38 @@ import Layout from '../layouts/Layout.astro';
     const commandInput = document.querySelector('#command');
     const status = document.querySelector('#status');
     const form = document.querySelector('#command-form');
+    const voiceButton = document.querySelector('#voice-button');
+    const voiceLanguage = document.querySelector('#voice-language');
+    const voiceStatus = document.querySelector('#voice-status');
+
+    interface SpeechResult {
+      transcript: string;
+    }
+
+    interface SpeechRecognitionEventLike {
+      results: ArrayLike<ArrayLike<SpeechResult>>;
+    }
+
+    interface SpeechRecognitionErrorLike {
+      error: string;
+    }
+
+    interface SpeechRecognitionLike {
+      lang: string;
+      continuous: boolean;
+      interimResults: boolean;
+      onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+      onerror: ((event: SpeechRecognitionErrorLike) => void) | null;
+      onend: (() => void) | null;
+      start(): void;
+      stop(): void;
+    }
+
+    type SpeechRecognitionConstructor = new () => SpeechRecognitionLike;
+    type SpeechWindow = Window & {
+      SpeechRecognition?: SpeechRecognitionConstructor;
+      webkitSpeechRecognition?: SpeechRecognitionConstructor;
+    };
 
     function addMessage(text, user = false) {
       const message = document.createElement('div');
@@ -101,29 +153,86 @@ import Layout from '../layouts/Layout.astro';
       }
     }
 
+    function processCommand(text: string) {
+      const lower = text.toLocaleLowerCase();
+      if (/\b(?:don't|do not|never|cancel)\b|नको|नका/.test(lower)) {
+        addMessage('Cancelled. No action was taken.');
+        return;
+      }
+
+      const openIntent = /\b(?:open|launch|start|show)\b|उघड|उघडा|दाखव|चालू कर/.test(lower);
+      if (openIntent && /\b(?:terminal|console|shell)\b|टर्मिनल|कन्सोल/.test(lower)) {
+        void callAction('open_terminal');
+      } else if (openIntent && /\b(?:files|folder|explorer|file manager)\b|फाइल|फोल्डर/.test(lower)) {
+        void callAction('open_files');
+      } else if (/\b(?:status|uptime|system)\b|स्थिती|सिस्टम/.test(lower)) {
+        void callAction('system_status');
+      } else if (openIntent && /\b(?:browser|website)\b|ब्राउझर|वेबसाइट/.test(lower)) {
+        const match = text.match(/(?:https?:\/\/\S+|www\.\S+|\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?)/i);
+        const address = match?.[0].replace(/[.,!?]+$/, '') || 'github.com';
+        const url = address.startsWith('http') ? address : `https://${address}`;
+        void callAction('open_browser', url);
+      } else {
+        addMessage('        Try: “ब्राउझर उघड github.com”, “फाइल्स उघड”, “टर्मिनल उघड”, or “स्थिती दाखव”.');
+      }
+    }
+
     form?.addEventListener('submit', (event) => {
       event.preventDefault();
       const text = (commandInput instanceof HTMLInputElement ? commandInput.value : '').trim();
       if (!text) return;
       if (commandInput instanceof HTMLInputElement) commandInput.value = '';
       addMessage(text, true);
-
-      const lower = text.toLowerCase();
-      if (/(terminal|console|shell)/.test(lower)) {
-        void callAction('open_terminal');
-      } else if (/(files|folder|explorer)/.test(lower)) {
-        void callAction('open_files');
-      } else if (/(status|uptime|system)/.test(lower)) {
-        void callAction('system_status');
-      } else if (/open|browse|visit/.test(lower) && /(browser|https?:\/\/|www\.)/.test(lower)) {
-        const match = text.match(/(?:https?:\/\/|www\.)\S+/i);
-        let url = match ? match[0] : 'https://github.com';
-        if (url.startsWith('www.')) url = `https://${url}`;
-        void callAction('open_browser', url);
-      } else {
-        addMessage('I can open a browser, terminal, file manager, or report system status.');
-      }
+      processCommand(text);
     });
+
+    const speechWindow = window as SpeechWindow;
+    const SpeechRecognition = speechWindow.SpeechRecognition || speechWindow.webkitSpeechRecognition;
+    if (voiceButton instanceof HTMLButtonElement) {
+      if (!SpeechRecognition) {
+        voiceButton.disabled = true;
+        voiceStatus && (voiceStatus.textContent = 'Voice input is not supported by this browser. Try a current version of Chrome or Edge.');
+      } else {
+        let recognition: SpeechRecognitionLike | null = null;
+        let listening = false;
+
+        voiceButton.addEventListener('click', () => {
+          if (listening && recognition) {
+            recognition.stop();
+            return;
+          }
+
+          recognition = new SpeechRecognition();
+          recognition.lang = voiceLanguage instanceof HTMLSelectElement ? voiceLanguage.value : 'mr-IN';
+          recognition.continuous = false;
+          recognition.interimResults = false;
+          recognition.onresult = (event) => {
+            const transcript = event.results[0]?.[0]?.transcript.trim();
+            if (!transcript || !(commandInput instanceof HTMLInputElement)) return;
+            commandInput.value = transcript;
+            voiceStatus && (voiceStatus.textContent = 'Recognized. Review the command, then press Send to confirm.');
+          };
+          recognition.onerror = (event) => {
+            voiceStatus && (voiceStatus.textContent = `Microphone error: ${event.error}. Check browser microphone permission and try again.`);
+          };
+          recognition.onend = () => {
+            listening = false;
+            voiceButton.textContent = 'Start voice command';
+            voiceButton.setAttribute('aria-pressed', 'false');
+          };
+
+          try {
+            recognition.start();
+            listening = true;
+            voiceButton.textContent = 'Stop listening';
+            voiceButton.setAttribute('aria-pressed', 'true');
+            voiceStatus && (voiceStatus.textContent = 'Listening once. Your recognized command will not run until you press Send.');
+          } catch {
+            voiceStatus && (voiceStatus.textContent = 'Could not start microphone recognition. Check browser microphone permission.');
+          }
+        });
+      }
+    }
 
     document.querySelectorAll('.action-button').forEach((button) => {
       button.addEventListener('click', () => {
