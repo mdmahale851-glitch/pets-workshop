@@ -101,6 +101,21 @@ class TestApp(unittest.TestCase):
         self.assertEqual(len(data['dogs']), 1)
         self.assertEqual(set(data['dogs'][0].keys()), {'id', 'name', 'breed'})
 
+    def test_ultron_status(self):
+        response = self.app.get('/api/ultron/status')
+        self.assertEqual(response.status_code, 200)
+        data = json.loads(response.data)
+        self.assertEqual(data['name'], 'Ultron')
+        self.assertIn('open_terminal', data['available_actions'])
+
+    def test_ultron_rejects_unknown_action(self):
+        response = self.app.post('/api/ultron/action', json={'action': 'delete_everything'})
+        self.assertEqual(response.status_code, 400)
+
+    def test_ultron_rejects_non_http_browser_url(self):
+        response = self.app.post('/api/ultron/action', json={'action': 'open_browser', 'url': 'file:///etc/passwd'})
+        self.assertEqual(response.status_code, 400)
+
 
 if __name__ == '__main__':
     unittest.main()

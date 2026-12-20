@@ -1,4 +1,6 @@
 import os
+import shutil
+import subprocess
 from typing import Dict, List, Any, Optional
 from flask import Flask, jsonify, request, Response
 from models import init_db, db, Dog, Breed
@@ -13,6 +15,16 @@ app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
 
 # Initialize the database with the app
 init_db(app)
+
+@app.after_request
+def add_local_ui_headers(response: Response) -> Response:
+    origin = request.headers.get('Origin')
+    if origin in ('http://localhost:4321', 'http://127.0.0.1:4321'):
+        response.headers['Access-Control-Allow-Origin'] = origin
+        response.headers['Vary'] = 'Origin'
+        response.headers['Access-Control-Allow-Headers'] = 'Content-Type'
+        response.headers['Access-Control-Allow-Methods'] = 'GET, POST, OPTIONS'
+    return response
 
 @app.route('/api/dogs', methods=['GET'])
 def get_dogs() -> Response:
@@ -77,7 +89,54 @@ def get_dog(id: int) -> tuple[Response, int] | Response:
     
     return jsonify(dog)
 
-## HERE
+@app.route('/api/ultron/status', methods=['GET'])
+def get_ultron_status() -> Response:
+    return jsonify({
+        'name': 'Ultron',
+        'mode': 'browser-control',
+        'operating_system': 'linux',
+        'available_actions': ['open_browser', 'open_terminal', 'open_files', 'system_status']
+    })
+
+@app.route('/api/ultron/action', methods=['POST'])
+def run_ultron_action() -> tuple[Response, int] | Response:
+    payload = request.get_json(silent=True) or {}
+    action = payload.get('action')
+
+    if action == 'open_browser':
+        url = str(payload.get('url', 'https://github.com')).strip()
+        if not (url.startswith('https://') or url.startswith('http://')):
+            return jsonify({'error': 'Only HTTP and HTTPS URLs are allowed'}), 400
+        launcher = shutil.which('xdg-open')
+        if not launcher:
+            return jsonify({'error': 'No supported browser launcher was found'}), 503
+        subprocess.Popen([launcher, url])
+        return jsonify({'ok': True, 'message': f'Opened {url}'})
+
+    if action == 'open_terminal':
+        launcher = shutil.which('x-terminal-emulator')
+        if not launcher:
+            return jsonify({'error': 'No supported terminal emulator was found'}), 503
+        subprocess.Popen([launcher])
+        return jsonify({'ok': True, 'message': 'Opened terminal'})
+
+    if action == 'open_files':
+        launcher = shutil.which('xdg-open')
+        if not launcher:
+            return jsonify({'error': 'No supported file manager was found'}), 503
+        subprocess.Popen([launcher, os.path.expanduser('~')])
+        return jsonify({'ok': True, 'message': 'Opened file manager'})
+
+    if action == 'system_status':
+        uname = subprocess.run(['uname', '-nrs'], capture_output=True, text=True, check=False)
+        uptime = subprocess.run(['uptime', '-p'], capture_output=True, text=True, check=False)
+        return jsonify({
+            'ok': True,
+            'system': uname.stdout.strip() or 'Unknown',
+            'uptime': uptime.stdout.strip() or 'Unknown'
+        })
+
+    return jsonify({'error': 'Unknown or unsupported action'}), 400
 
 if __name__ == '__main__':
     app.run(debug=True, port=5100) # Port 5100 to avoid macOS conflicts

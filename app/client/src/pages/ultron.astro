@@ -1,0 +1,138 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Ultron AI - Laptop Control">
+  <section class="mx-auto max-w-5xl py-8">
+    <div class="mb-6 flex items-center justify-between">
+      <div>
+        <p class="mb-2 text-sm font-semibold uppercase tracking-[0.3em] text-red-400">Local control</p>
+        <h1 class="text-4xl font-bold text-slate-100">Ultron AI</h1>
+      </div>
+      <div id="status" class="rounded-full border border-amber-500/30 bg-amber-500/10 px-4 py-2 text-sm text-amber-300">
+        Checking connection...
+      </div>
+    </div>
+
+    <div class="grid gap-6 lg:grid-cols-[minmax(0,1fr)_280px]">
+      <div class="overflow-hidden rounded-2xl border border-slate-700 bg-slate-800/70 shadow-2xl">
+        <div id="messages" class="h-[430px] space-y-4 overflow-y-auto p-5" aria-live="polite">
+          <div class="max-w-[85%] rounded-2xl rounded-tl-sm bg-slate-700 px-4 py-3 text-slate-200">
+            I am ready. Ask me to open a browser, terminal, file manager, or check system status.
+          </div>
+        </div>
+        <form id="command-form" class="flex gap-3 border-t border-slate-700 p-4">
+          <input
+            id="command"
+            type="text"
+            autocomplete="off"
+            placeholder='Try "open browser github.com"'
+            class="min-w-0 flex-1 rounded-xl border border-slate-600 bg-slate-950 px-4 py-3 text-white outline-none placeholder:text-slate-500 focus:border-red-500"
+          />
+          <button type="submit" class="rounded-xl bg-red-600 px-5 py-3 font-semibold text-white transition hover:bg-red-500">
+            Send
+          </button>
+        </form>
+      </div>
+
+      <aside class="space-y-3 rounded-2xl border border-slate-700 bg-slate-800/50 p-4">
+        <h2 class="mb-4 text-sm font-semibold uppercase tracking-widest text-slate-400">Quick actions</h2>
+        <button data-action="open_browser" data-url="https://github.com" class="action-button w-full rounded-xl border border-slate-600 px-4 py-3 text-left hover:border-red-500 hover:bg-slate-700">
+          Open GitHub
+        </button>
+        <button data-action="open_terminal" class="action-button w-full rounded-xl border border-slate-600 px-4 py-3 text-left hover:border-red-500 hover:bg-slate-700">
+          Open terminal
+        </button>
+        <button data-action="open_files" class="action-button w-full rounded-xl border border-slate-600 px-4 py-3 text-left hover:border-red-500 hover:bg-slate-700">
+          Open files
+        </button>
+        <button data-action="system_status" class="action-button w-full rounded-xl border border-slate-600 px-4 py-3 text-left hover:border-red-500 hover:bg-slate-700">
+          System status
+        </button>
+      </aside>
+    </div>
+  </section>
+
+  <script>
+    const API_URL = 'http://localhost:5100';
+    const messages = document.querySelector('#messages');
+    const commandInput = document.querySelector('#command');
+    const status = document.querySelector('#status');
+    const form = document.querySelector('#command-form');
+
+    function addMessage(text, user = false) {
+      const message = document.createElement('div');
+      message.className = user
+        ? 'ml-auto max-w-[85%] rounded-2xl rounded-tr-sm bg-red-600 px-4 py-3 text-white'
+        : 'max-w-[85%] rounded-2xl rounded-tl-sm bg-slate-700 px-4 py-3 text-slate-200';
+      message.textContent = text;
+      messages?.appendChild(message);
+      if (messages) messages.scrollTop = messages.scrollHeight;
+    }
+
+    async function callAction(action, url) {
+      addMessage(`Running: ${action.replace('_', ' ')}`, true);
+      try {
+        const response = await fetch(`${API_URL}/api/ultron/action`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, url })
+        });
+        const data = await response.json();
+        addMessage(response.ok ? (data.message || `${data.system}\n${data.uptime}`) : `Action failed: ${data.error}`);
+      } catch {
+        addMessage('Action failed: the Ultron API is not reachable.');
+      }
+    }
+
+    async function checkStatus() {
+      try {
+        const response = await fetch(`${API_URL}/api/ultron/status`);
+        if (!response.ok) throw new Error();
+        if (status) {
+          status.textContent = 'Ultron online';
+          status.className = 'rounded-full border border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-sm text-emerald-300';
+        }
+      } catch {
+        if (status) {
+          status.textContent = 'API offline';
+          status.className = 'rounded-full border border-red-500/30 bg-red-500/10 px-4 py-2 text-sm text-red-300';
+        }
+      }
+    }
+
+    form?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const text = (commandInput instanceof HTMLInputElement ? commandInput.value : '').trim();
+      if (!text) return;
+      if (commandInput instanceof HTMLInputElement) commandInput.value = '';
+      addMessage(text, true);
+
+      const lower = text.toLowerCase();
+      if (/(terminal|console|shell)/.test(lower)) {
+        void callAction('open_terminal');
+      } else if (/(files|folder|explorer)/.test(lower)) {
+        void callAction('open_files');
+      } else if (/(status|uptime|system)/.test(lower)) {
+        void callAction('system_status');
+      } else if (/open|browse|visit/.test(lower) && /(browser|https?:\/\/|www\.)/.test(lower)) {
+        const match = text.match(/(?:https?:\/\/|www\.)\S+/i);
+        let url = match ? match[0] : 'https://github.com';
+        if (url.startsWith('www.')) url = `https://${url}`;
+        void callAction('open_browser', url);
+      } else {
+        addMessage('I can open a browser, terminal, file manager, or report system status.');
+      }
+    });
+
+    document.querySelectorAll('.action-button').forEach((button) => {
+      button.addEventListener('click', () => {
+        const action = button.getAttribute('data-action') || '';
+        const url = button.getAttribute('data-url') || undefined;
+        void callAction(action, url);
+      });
+    });
+
+    void checkStatus();
+  </script>
+</Layout>
