@@ -1,6 +1,8 @@
 # Ultron local dashboard
 
-The Ultron page provides a small, local dashboard for opening a browser, terminal, or file manager and checking system status. It does not run arbitrary commands or install an AI model.
+The Ultron page provides a small, local dashboard for opening a browser, terminal, or file manager and checking system status. Voice input supports Marathi and English (India) in compatible browsers. It does not run arbitrary commands or install an AI model.
+
+Voice recognition starts only after clicking the microphone button. Check the transcribed command and press **Send** to confirm it. Recognition support and audio processing depend on the browser; it may use the browser provider's online speech service.
 
 ## Windows setup
 
